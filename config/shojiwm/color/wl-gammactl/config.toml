@@ -1,0 +1,42 @@
+# Each output has its own values. These settings are only used by shoji-color.
+[default_params]
+gamma = 0.90
+contrast = 1.05
+brightness = 1.00
+saturation = 1.00
+red = 1.00
+green = 1.00
+blue = 1.00
+temp = 6500
+
+[presets]
+
+[output_params.DP-1]
+gamma = 0.90
+contrast = 1.05
+brightness = 1.00
+saturation = 1.00
+red = 1.00
+green = 1.00
+blue = 1.00
+temp = 6500
+
+[output_params.DP-2]
+gamma = 0.90
+contrast = 1.05
+brightness = 1.00
+saturation = 1.00
+red = 1.00
+green = 1.00
+blue = 1.00
+temp = 6500
+
+[output_params.DP-3]
+gamma = 0.90
+contrast = 1.05
+brightness = 1.00
+saturation = 1.00
+red = 1.00
+green = 1.00
+blue = 1.00
+temp = 6500

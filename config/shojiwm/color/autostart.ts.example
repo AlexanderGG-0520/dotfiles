@@ -1,0 +1,5 @@
+// Add inside src/index.tsx only after testing the picture and reset on all outputs.
+COMPOSITOR.process.once("shoji-color", {
+  command: "exec ~/.config/shojiwm/color/shoji-color start",
+  runPolicy: "once-per-session",
+});

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+binary=$(realpath -m "$here/../.cache/shoji-color/wl-gammactl-rust")
+: "${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is required}"
+: "${WAYLAND_DISPLAY:?WAYLAND_DISPLAY is required}"
+[[ "$WAYLAND_DISPLAY" != */* ]] || { echo 'Invalid WAYLAND_DISPLAY' >&2; exit 1; }
+runtime="$XDG_RUNTIME_DIR/shoji-color-$WAYLAND_DISPLAY"
+pidfile="$runtime/pid"
+case "${1:-}" in
+  start)
+    [[ -S "$XDG_RUNTIME_DIR/shojiwm-$WAYLAND_DISPLAY.sock" ]] || { echo 'Not a ShojiWM session' >&2; exit 1; }
+    [[ -x "$binary" ]] || { echo "Build first: $here/build.sh" >&2; exit 1; }
+    python3 - "$here/wl-gammactl/config.toml" <<'PY'
+import math, sys, tomllib
+with open(sys.argv[1], 'rb') as f:
+    data = tomllib.load(f)
+assert set(data['output_params']) == {'DP-1', 'DP-2', 'DP-3'}, 'Expected DP-1, DP-2 and DP-3'
+for name, p in data['output_params'].items():
+    assert set(p) == {'gamma', 'contrast', 'brightness', 'saturation', 'red', 'green', 'blue', 'temp'}, name
+    assert all(isinstance(v, (int, float)) and math.isfinite(v) for v in p.values()), name
+    assert 0.8 <= p['gamma'] <= 1.2 and 0.8 <= p['contrast'] <= 1.2, name
+    assert all(p[x] == 1 for x in ('brightness', 'saturation', 'red', 'green', 'blue')) and p['temp'] == 6500, name
+PY
+    mkdir -p -m 700 "$runtime"
+    exec 9>"$runtime/lock"
+    flock -n 9 || { echo 'shoji-color already running' >&2; exit 1; }
+    if pgrep -u "$(id -u)" -x 'wlsunset|gammastep|redshift|wl-gammactl|wl-gammactl-rus|wlgamma|wl-gammarelay-r' >/dev/null; then
+      echo 'Another known gamma controller is running; refusing to take its outputs.' >&2; exit 1
+    fi
+    printf '%s %s\n' "$$" "$(awk '{print $22}' /proc/$$/stat)" >"$pidfile"
+    export XDG_CONFIG_HOME="$here"
+    exec "$binary" --gamma 0.90
+    ;;
+  stop|reset)
+    [[ -r "$pidfile" ]] || { echo 'shoji-color is not running'; exit 0; }
+    read -r pid started <"$pidfile"
+    [[ "$pid" =~ ^[0-9]+$ && "$started" =~ ^[0-9]+$ ]] || { echo 'Invalid PID file' >&2; exit 1; }
+    if [[ -r "/proc/$pid/stat" ]] && [[ "$(awk '{print $22}' "/proc/$pid/stat")" == "$started" ]] && [[ "$(readlink -f "/proc/$pid/exe")" == "$binary" ]]; then
+      kill -TERM "$pid"
+      echo 'Stopped shoji-color; the compositor restores the LUT when the client disconnects.'
+    else
+      echo 'No matching shoji-color process; no signal sent.'
+    fi
+    ;;
+  *) echo "Usage: $0 {start|stop|reset}" >&2; exit 2 ;;
+esac

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+action=${1:-}
+case "$action" in
+  save-full|save-region|copy-full|copy-region|edit-region) ;;
+  *) printf 'Usage: %s {save-full|save-region|copy-full|copy-region|edit-region}\n' "$0" >&2; exit 2 ;;
+esac
+
+tmp=$(mktemp "${TMPDIR:-/tmp}/shoji-screenshot.XXXXXXXX.png")
+trap 'rm -f "$tmp" "$tmp.err"' EXIT
+trap 'status=$?; printf "Screenshot failed (exit %s).\n" "$status" >&2; notify-send -u critical "Screenshot failed" "Check ShojiWM logs and screenshot dependencies." 2>/dev/null || true' ERR
+
+geometry=
+case "$action" in
+  *-region)
+    # Escape cancels selection; do not capture the entire screen by accident.
+    if ! geometry=$(slurp 2>"$tmp.err"); then
+      if grep -qi 'selection cancelled' "$tmp.err"; then
+        exit 0
+      fi
+      cat "$tmp.err" >&2
+      notify-send -u critical "Screenshot failed" "Region selection failed; see the compositor log." 2>/dev/null || true
+      exit 1
+    fi
+    [[ -n $geometry ]] || exit 0
+    ;;
+esac
+
+if [[ -n $geometry ]]; then
+  grim -g "$geometry" "$tmp"
+else
+  grim "$tmp"
+fi
+
+case "$action" in
+  save-*)
+    directory="$HOME/Pictures/Screenshots"
+    mkdir -p "$directory"
+    # mktemp prevents overwriting two captures taken within the same second.
+    destination=$(mktemp "$directory/Screenshot-$(date +%Y-%m-%d_%H-%M-%S)-XXXXXX.png")
+    if ! cp "$tmp" "$destination"; then
+      rm -f "$destination"
+      printf 'Screenshot failed: could not write %s\n' "$destination" >&2
+      notify-send -u critical "Screenshot failed" "Could not write $destination" 2>/dev/null || true
+      exit 1
+    fi
+    notify-send "Screenshot saved" "$destination" 2>/dev/null || true
+    ;;
+  copy-*) wl-copy --type image/png < "$tmp" ;;
+  edit-region) swappy -f "$tmp" ;;
+esac

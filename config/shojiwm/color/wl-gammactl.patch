@@ -1,0 +1,92 @@
+diff --git a/src/gamma.rs b/src/gamma.rs
+index 7c045a6..99986bf 100644
+--- a/src/gamma.rs
++++ b/src/gamma.rs
+@@ -163,7 +163,10 @@ pub fn fill_table(table: &mut [u16], ramp_size: u32, p: &Params) {
+     for i in 0..n {
+         let base = i as f64 / denom;
+         let v = if (safe_p.gamma - 1.0).abs() < 1e-4 { base } else { base.powf(1.0 / safe_p.gamma) };
+-        let scaled = v * safe_p.contrast * safe_p.brightness;
++        // Endpoint-preserving contrast: slope at the midpoint equals contrast.
++        let contrast = safe_p.contrast.clamp(0.8, 1.2);
++        let curved = v + 2.0 * (contrast - 1.0) * v * (1.0 - v) * (2.0 * v - 1.0);
++        let scaled = curved * safe_p.brightness;
+         let v_clamped = scaled.clamp(0.0, 1.0);
+ 
+         r[i] = to_u16(v_clamped * scale_r);
+@@ -181,6 +184,19 @@ fn to_u16(v: f64) -> u16 {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn contrast_keeps_highlight_steps_and_black_endpoint() {
++        let mut p = Params::default();
++        p.contrast = 1.05;
++        p.gamma = 0.90;
++        let mut lut = vec![0; 1024 * 3];
++        fill_table(&mut lut, 1024, &p);
++        assert_eq!(lut[0], 0);
++        assert_eq!(lut[1023], u16::MAX);
++        assert!(lut[1000] < lut[1010] && lut[1010] < lut[1023]);
++        assert!(lut[512] < 32768);
++    }
++
+     #[test]
+     fn test_kelvin_6500() {
+         let (r, g, b) = kelvin_to_rgb(6500);
+diff --git a/src/main.rs b/src/main.rs
+index 0879184..d300411 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -177,7 +177,13 @@ fn main() -> Result<()> {
+         }
+     } else if args.has_values() && !args.gui {
+         // CLI mode
+-        wl.apply_output(args.output.as_deref(), &initial_params, &mut queue)?;
++        if cfg.output_params.is_empty() {
++            wl.apply_output(args.output.as_deref(), &initial_params, &mut queue)?;
++        } else {
++            for (name, params) in &cfg.output_params {
++                wl.apply_output(Some(name), params, &mut queue)?;
++            }
++        }
+ 
+         // Keep connection alive
+         loop {
+diff --git a/src/wayland.rs b/src/wayland.rs
+index d255f7d..672656c 100644
+--- a/src/wayland.rs
++++ b/src/wayland.rs
+@@ -100,6 +100,7 @@ impl WaylandState {
+         params: &Params,
+         queue: &mut wayland_client::EventQueue<Self>,
+     ) -> Result<()> {
++        let mut matched = false;
+         for (i, out) in self.outputs.iter().enumerate() {
+             let name = out.name.as_deref().unwrap_or("");
+             let default_name = format!("Output {}", i + 1);
+@@ -113,9 +114,11 @@ impl WaylandState {
+                 continue;
+             }
+ 
+-            let Some(ctrl) = &out.ctrl else { continue };
++            matched = true;
++
++            let Some(ctrl) = &out.ctrl else { anyhow::bail!("gamma control unavailable for {name}") };
+             if out.ramp_size == 0 {
+-                continue;
++                anyhow::bail!("gamma LUT unavailable for {name}");
+             }
+ 
+             let mut table = vec![0u16; out.ramp_size as usize * 3];
+@@ -123,6 +126,10 @@ impl WaylandState {
+             let _ = ctrl.set_gamma(table_to_fd(&table)?.as_fd());
+         }
+         queue.roundtrip(self)?;
++        if !matched { anyhow::bail!("output not found: {:?}", target_name); }
++        if self.outputs.iter().any(|o| o.ctrl.is_none()) {
++            anyhow::bail!("gamma control lost or refused");
++        }
+         Ok(())
+     }
+ }
